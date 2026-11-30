@@ -28,7 +28,7 @@ when CLIENT_ACCEPTED {
 }
 
 when HTTP_REQUEST {
-    if { [HTTP::method] eq "POST" || [HTTP::method] eq "PUT" } {
+    if { [HTTP::method] eq "POST" || [HTTP::method] eq "PUT" || [HTTP::method] eq "PATCH" } {
         HTTP::collect $static::max_collect_len
     }
     set request_time [clock clicks -milliseconds]
@@ -58,11 +58,9 @@ when HTTP_REQUEST {
     set query                [HTTP::query]
     set request_payload      ""; # will be set in HTTP_REQUEST_DATA
 
-    set scheme ""
-    if { [SSL::mode] == 1 } {
+    set scheme "http"
+    if { [PROFILE::exists clientssl] } {
         set scheme "https"
-    } else {
-        set scheme "http"
     }
     
     if { [HTTP::header exists "scheme"] == 0 } {
@@ -91,7 +89,8 @@ when HTTP_REQUEST_DATA {
             set capture_length $static::max_collect_len
         }
         set request_payload [b64encode [string range [HTTP::payload] 0 [expr {$capture_length - 1}]]]
-    } 
+    }
+    HTTP::release
 }
 
 when HTTP_RESPONSE {
@@ -121,7 +120,7 @@ when HTTP_RESPONSE {
 
         set out "${static::hsl_start} ${static::hsl_start} ${static::hsl_start} ${static::hsl_start} ${static::hsl_start} ${static::hsl_start}$scheme $path $method $query $client_addr $client_port $dest_addr $dest_port $protocol $response_status_code $request_time $response_time $reqHeaderString $resHeaderString ${static::request_payload}$request_payload ${static::response_payload}$response_payload ${static::hsl_end}\n"
         HSL::send $hsl $out
-    } 
+    }
 }
 
 when HTTP_RESPONSE_DATA {
@@ -131,11 +130,12 @@ when HTTP_RESPONSE_DATA {
         if { $capture_length > $static::max_collect_len } {
             set capture_length $static::max_collect_len
         }
-        set response_payload [b64encode [string range "[HTTP::payload]" 0 $capture_length]]
+        set response_payload [b64encode [string range [HTTP::payload] 0 [expr {$capture_length - 1}]]]
     }
 
     if { $forwarded_data != 1 } {
         set out "${static::hsl_start} ${static::hsl_start} ${static::hsl_start} ${static::hsl_start} ${static::hsl_start} ${static::hsl_start}$scheme $path $method $query $client_addr $client_port $dest_addr $dest_port $protocol $response_status_code $request_time $response_time $reqHeaderString $resHeaderString ${static::request_payload}$request_payload ${static::response_payload}$response_payload ${static::hsl_end}\n"
         HSL::send $hsl $out
-    } 
+    }
+    HTTP::release
 }

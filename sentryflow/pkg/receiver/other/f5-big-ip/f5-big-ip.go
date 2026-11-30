@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	pb "github.com/accuknox/SentryFlow/protobuf/golang"
 	"github.com/accuknox/SentryFlow/sentryflow/pkg/util"
@@ -63,6 +64,19 @@ func handleConn(conn net.Conn, apiEventsChan chan *pb.APIEvent, logger *zap.Suga
 		line := scanner.Text()
 		event := parseF5LogLine(line, logger)
 		if event != nil {
+			logger.Infow("received F5 BIG-IP API event",
+				"method", event.Request.Headers[":method"],
+				"path", event.Request.Headers[":path"],
+				"status", event.Response.Headers[":status"],
+				"request_body_bytes", len(event.Request.Body),
+				"response_body_bytes", len(event.Response.Body),
+			)
+			logger.Debugw("received F5 BIG-IP API event payload",
+				"method", event.Request.Headers[":method"],
+				"path", event.Request.Headers[":path"],
+				"request_body", event.Request.Body,
+				"response_body", event.Response.Body,
+			)
 			apiEventsChan <- event
 		}
 
@@ -125,8 +139,7 @@ func parseF5LogLine(line string, logger *zap.SugaredLogger) *pb.APIEvent {
 		tmp := rest[idx+len(REQPS):]
 		if i2 := strings.Index(tmp, REQPE); i2 >= 0 {
 			b64 := strings.TrimSpace(tmp[:i2])
-			raw, _ := base64.StdEncoding.DecodeString(b64)
-			reqBody = string(raw)
+			reqBody = decodeUTF8Body(b64)
 		}
 	}
 
@@ -136,11 +149,7 @@ func parseF5LogLine(line string, logger *zap.SugaredLogger) *pb.APIEvent {
 		tmp := rest[idx+len(REQPE):]
 		// until end
 		b64 := strings.TrimSpace(tmp)
-		raw, err := base64.StdEncoding.DecodeString(b64)
-		if err != nil {
-			logger.Errorf("error decoding base64 string %v", err)
-		}
-		respBody = string(raw)
+		respBody = decodeUTF8Body(b64)
 	}
 	// Build final proto
 	ev := &pb.APIEvent{
@@ -177,6 +186,22 @@ func parseF5LogLine(line string, logger *zap.SugaredLogger) *pb.APIEvent {
 	}
 
 	return ev
+}
+
+func decodeUTF8Body(encodedBody string) string {
+	if encodedBody == "" {
+		return ""
+	}
+
+	raw, err := base64.StdEncoding.DecodeString(encodedBody)
+	if err != nil {
+		return ""
+	}
+	if !utf8.Valid(raw) {
+		return ""
+	}
+
+	return string(raw)
 }
 
 func extractHeaders(s, startTag, endTag string) (map[string]string, string, error) {
